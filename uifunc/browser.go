@@ -532,6 +532,8 @@ func (b *TBrowse) Show(L *lua.State) int {
 			}
 		case tcell.KeyF7:
 			b.showBrowseFilter()
+		case tcell.KeyF8:
+			b.copyValueFromUpRow()
 		}
 		return event // Return the event for further processing
 	})
@@ -1206,6 +1208,32 @@ func (b *TBrowse) showBrowseFilter() bool {
 	BrowseSubitemsFlex.AddItem(input, 0, 1, true)
 	statefunc.App.SetRoot(BrowseSubitemsFlex, true)
 	return true
+}
+
+func (b *TBrowse) copyValueFromUpRow() {
+	row, column := b.TableView.GetSelection()
+	if row <= 1 { // If the first row is selected, do nothing
+		return
+	}
+	cell := b.TableView.GetCell(row, column)
+	if cell == nil {
+		return // If the cell is nil, do nothing
+	}
+	field := b.getCurrentField()
+	if field == nil || !field.IsTableField {
+		return // If the field is nil or not a table field, do nothing
+	}
+	upCell := b.TableView.GetCell(row-1, column)
+	if upCell == nil {
+		return // If the cell above is nil, do nothing
+	}
+	value := upCell.Text
+	if value == "" {
+		value = fmt.Sprintf("%v", b.Table.GetDefaultValueForTheField(field.Name)) // Get default value if empty
+	}
+	cell.SetText(value)                  // Set the text of the current cell to the value from the cell above
+	b.Table.SaveField(field.Name, value) // Save the field value in the table
+	b.refreshBrowseLine()                // Refresh the browse line
 }
 
 func (b *TBrowse) getCurrentField() *TBrowseField {

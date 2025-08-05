@@ -9,6 +9,10 @@ import (
 	"github.com/rivo/tview"
 )
 
+const (
+	browseTitleText = " Ctrl+N/Ctrl+P - Next/Previous, F7 - Set Filter, F8 - Copy Value from Above, Enter - Edit "
+)
+
 type Widget struct {
 	WidgetTitle string
 	Widget      tview.Primitive // Use tview.Primitive to allow any tview widget
@@ -66,14 +70,14 @@ func showCurrentWidget(w int) {
 				buttFlex := tview.NewFlex().SetDirection(tview.FlexColumn)
 				buttFlex.AddItem(setBrowseButtons(Widgets[w].Browse), 0, 1, true)
 				flex.AddItem(buttFlex, 1, 0, true).AddItem(tview.NewFlex(), 1, 0, false)
-				flex.SetTitle(" Ctrl+N/Ctrl+P - Next/Previous, F7 - Set Filter, Enter - Edit ")
+				flex.SetTitle(browseTitleText)
 				flex.SetBorder(true)
 				flex.SetBorderPadding(1, 1, 1, 1)
 				statefunc.RunFlexLevel0.AddItem(flex, 0, 1, true)
 			} else {
 				flex := tview.NewFlex().SetDirection(tview.FlexRow)
 				flex.AddItem(Widgets[w].Widget, 0, 1, true)
-				flex.SetTitle(" Ctrl+N/Ctrl+P - Next/Previous, F7 - Set Filter, Enter - Edit ")
+				flex.SetTitle(browseTitleText)
 				flex.SetBorder(true)
 				flex.SetBorderPadding(1, 1, 1, 1)
 				statefunc.RunFlexLevel0.AddItem(flex, 0, 1, true)
