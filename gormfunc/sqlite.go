@@ -52,6 +52,7 @@ type Table struct {
 	rangeFilter        []interface{}
 	Columns            []string
 	orderBy            string
+	descending         bool // Whether to sort in descending order
 	defaultFieldValues map[string]interface{}
 	filteredFields     map[string]string
 	fieldTypes         map[string]string // Maps field names to their types
@@ -509,8 +510,9 @@ func (t *Table) SetRangeFilter(field string, min, max interface{}) *Table {
 }
 
 // OrderBy sets the ORDER BY clause (chainable)
-func (t *Table) OrderBy(order string) *Table {
+func (t *Table) OrderBy(order string, descending bool) *Table {
 	t.orderBy = order
+	t.descending = descending
 	return t
 }
 
@@ -1063,6 +1065,11 @@ func (t *Table) Find() bool {
 	}
 	if t.orderBy != "" {
 		query += " ORDER BY " + t.orderBy
+		if t.descending {
+			query += " DESC "
+		} else {
+			query += " ASC "
+		}
 	}
 
 	var results []Record

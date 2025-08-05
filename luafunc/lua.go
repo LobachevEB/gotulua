@@ -1701,8 +1701,12 @@ func setOrderBy(L *lua.State) int {
 		}), errorhandlefunc.ErrorTypeScript, true)
 		return 0
 	}
-	wrapper.Table.OrderBy(orderBy) // Set the order by for the table
-	return 1                       // Return success
+	var descending bool
+	if L.Top() > 2 {
+		descending = L.ToBoolean(3) // Get the descending flag from Lua
+	}
+	wrapper.Table.OrderBy(orderBy, descending) // Set the order by for the table
+	return 1                                   // Return success
 }
 
 func insert(L *lua.State) int {
