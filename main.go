@@ -94,7 +94,7 @@ func main() {
 	} else {
 		luafunc.RunLuaScript(srcFile)
 	}
-
+	App.EnablePaste(true)
 	err = App.Run()
 	if err != nil {
 		fmt.Println("Error running Application:", err)

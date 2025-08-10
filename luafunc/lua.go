@@ -674,7 +674,7 @@ func registerTableType(L *lua.State) {
 		L.Pop(2) // pop nil and method table
 
 		// If not a method, get field value
-		val := wrapper.Table.GetField(key, "")
+		val := wrapper.Table.GetField(key)
 		if val == nil {
 			errorhandlefunc.ThrowError(i18nfunc.T("error.db_field_not_found", map[string]interface{}{
 				"Field": key,
@@ -725,7 +725,7 @@ func registerTableType(L *lua.State) {
 		if !ok {
 			return 0
 		}
-		val := wrapper.Table.GetField(key, "")
+		val := wrapper.Table.GetField(key)
 		if val == nil {
 			errorhandlefunc.ThrowError(i18nfunc.T("error.db_field_not_found", map[string]interface{}{
 				"Field": key,

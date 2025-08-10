@@ -42,12 +42,16 @@ type TBrowseField struct {
 	IsLookup     bool        // Indicates if the field is a lookup field
 	LookupBrowse *TBrowse    // Pointer to the TBrowse for lookup fields
 	LookupFunc   string
-	ExtraType    string //Set if the field type is kind of Date/Time/DateTime/Boolean. Allowed values "", "D", "T", "DT", "B"
 }
 
 type TButton struct {
 	Caption  string
 	Function string
+}
+
+type TSortField struct {
+	name      string // Name of the field to sort by
+	sortOrder int    // Sort order: 0 = no sorting, >0 = ascending, <0 = descending
 }
 
 type TBrowse struct {
@@ -63,6 +67,7 @@ type TBrowse struct {
 	lastRowVisited   int
 	NearLookup       bool
 	Filters          map[string]string
+	sortField        *TSortField // Pointer to the current sort field
 }
 
 // BrowseTableNew creates a new TBrowse instance and adds it to the Lua state.
@@ -101,6 +106,7 @@ func BrowseTableNew(L *lua.State, isLookup bool) int {
 		isLookup:       isLookup,
 		lastRowVisited: -1,
 		Filters:        make(map[string]string),
+		sortField:      &TSortField{name: "", sortOrder: 0}, // Initialize sortField with default values
 	}
 	L.PushUserData(browse) // Push the TBrowse object as userdata
 	L.Global("BrowseMT")   // Push the metatable
@@ -154,7 +160,7 @@ func (b *TBrowse) addButton(L *lua.State, caption string, functionValue string) 
 // Parameters:
 //   - L: The current Lua state.
 //   - fieldName: The name of the field to add.
-func (b *TBrowse) addTableField(L *lua.State, fieldName, caption string, isEditable bool, extType string) int {
+func (b *TBrowse) addTableField(fieldName, caption string, isEditable bool, extType string) int {
 	if fieldName == "" {
 		errorhandlefunc.ThrowError(i18nfunc.T("error.field_name_not_set", nil), errorhandlefunc.ErrorTypeScript, true)
 		return 0
@@ -170,7 +176,6 @@ func (b *TBrowse) addTableField(L *lua.State, fieldName, caption string, isEdita
 		Name:         fieldName,
 		Caption:      caption,
 		IsTableField: true,
-		ExtraType:    extType,
 		IsEditable:   isEditable,
 	}
 	b.Fields = append(b.Fields, field) // Add the field to the browse view
@@ -188,7 +193,7 @@ func (b *TBrowse) addTableField(L *lua.State, fieldName, caption string, isEdita
 //
 // Returns:
 //   - int: Returns 1 on success, 0 if the function value is not set.
-func (b *TBrowse) addFuncField(L *lua.State, fieldName, caption string, functionValue string) int {
+func (b *TBrowse) addFuncField(fieldName, caption string, functionValue string) int {
 	if functionValue == "" {
 		errorhandlefunc.ThrowError(i18nfunc.T("error.function_not_set", nil), errorhandlefunc.ErrorTypeScript, true)
 		return 0
@@ -254,13 +259,22 @@ func (b *TBrowse) addField(L *lua.State, description string) int {
 		}
 		if name != "" {
 			if function != "" {
-				b.addFuncField(L, name, caption, function)
+				b.addFuncField(name, caption, function)
 			} else {
-				b.addTableField(L, name, caption, editable == "true", extraType)
+				b.addTableField(name, caption, editable == "true", extraType)
 			}
 		}
 	}
 	return 1
+}
+
+func (b *TBrowse) addAllTableFields() {
+	// Add all table fields to the browse view
+	for _, col := range b.Table.Columns {
+		if col != "" {
+			b.addTableField(col, col, true, "") // Add each column as a table field
+		}
+	}
 }
 
 // setFieldLookup associates a lookup function with a specific field in the TBrowse instance.
@@ -309,21 +323,15 @@ func (b *TBrowse) setLookupBrowseDest(bl *TBrowse, f *TBrowseField) {
 // Lua userdata for further manipulation.
 func (b *TBrowse) Show(L *lua.State) int {
 	b.TableView = tview.NewTable().SetBorders(true).SetSelectable(true, true).SetFixed(1, 0) // Set borders for the TableView
-	//b.TableView.SetBorder(true)                                               // Set a border around the TableView
-	//b.TableView.SetBorderPadding(1, 1, 1, 1)                                  //
-	b.TableView.SetTitle(b.Title) // Set the title for the TableView
-	if len(b.Fields) > 0 {
-		for i := range b.Fields {
-			b.TableView.SetCell(0, i, tview.NewTableCell(b.Fields[i].Caption).SetSelectable(false))
-		}
-	} else {
-		for i, col := range b.Table.Columns {
-			b.TableView.SetCell(0, i, tview.NewTableCell(col).SetSelectable(false)) // Set column headers
-		}
+
+	if len(b.Fields) == 0 {
+		// There are no fields defined, add all table fields
+		b.addAllTableFields()
 	}
-	if b.Table.Find() { // Find all rows in the table
+	b.setTableViewHeader(true) // Set the header for the TableView
+	if b.Table.Find() {        // Find all rows in the table
 		for {
-			b.initRow(L)
+			b.initRow()
 			if !b.Table.Next() { // Move to the next row
 				b.Table.ScrollToBeginning()     // Stand to the first row
 				b.TableView.ScrollToBeginning() // Scroll to the beginning of the table
@@ -332,7 +340,7 @@ func (b *TBrowse) Show(L *lua.State) int {
 		}
 	} else {
 		b.Table.Init()
-		b.initRow(L)
+		b.initRow()
 		b.setNewRowMode(1) // Set NewRowNum to the next row index
 		b.TableView.ScrollToBeginning()
 	}
@@ -350,7 +358,7 @@ func (b *TBrowse) Show(L *lua.State) int {
 			return // Only allow editing for table fields
 		}
 		if !b.isNewRowMode() {
-			if b.Table.GetField(field.Name, field.ExtraType) == nil {
+			if b.Table.GetField(field.Name) == nil {
 				return // Field does not exist in the table
 			}
 		}
@@ -374,8 +382,12 @@ func (b *TBrowse) Show(L *lua.State) int {
 					}
 					if b.isNewRowMode() {
 						// If in new row mode, add a new row with the input value
-						if !b.Table.AddRow(field.Name, result) { // Add a new row to the table
+						var id int64
+						if !b.Table.AddRow(field.Name, result, &id) { // Add a new row to the table
 							return
+						}
+						if field.Name == b.sortField.name && b.sortField.sortOrder != 0 {
+							b.refreshBrowse(false, id, column)
 						}
 					} else {
 						t := b.Table.GetFieldType(field.Name)
@@ -517,7 +529,7 @@ func (b *TBrowse) Show(L *lua.State) int {
 						b.clearNewRowMode()
 					} else {
 						if b.checkBrowseFiltered() {
-							b.refreshBrowse(false)
+							b.refreshBrowse(false, 0, -1)
 						}
 					}
 				}
@@ -541,7 +553,8 @@ func (b *TBrowse) Show(L *lua.State) int {
 		if !b.isLookup {
 			row, _ := b.TableView.GetSelection()
 			lastRow := b.TableView.GetRowCount() - 1
-			if action == tview.MouseLeftClick {
+			switch action {
+			case tview.MouseLeftClick:
 				if b.isNewRowMode() {
 					if row < lastRow {
 						if lastRow >= 0 {
@@ -551,16 +564,25 @@ func (b *TBrowse) Show(L *lua.State) int {
 					}
 				} else {
 					x, y := event.Position()
-					cellr, _ := b.TableView.CellAt(x, y)
-					if cellr < lastRow {
+					cellr, cellc := b.TableView.CellAt(x, y)
+					if cellr == 0 {
+						b.sortByColumn(cellc, true) // Sort by the clicked column header
+					} else if cellr < lastRow {
 						if b.checkBrowseFiltered() {
-							b.refreshBrowse(false)
+							b.refreshBrowse(false, 0, -1)
 						}
 					}
 
 				}
+			case tview.MouseRightDown:
+				x, y := event.Position()
+				cellr, cellc := b.TableView.CellAt(x, y)
+				if cellr == 0 {
+					b.sortByColumn(cellc, false) // Clear sort by the clicked column header
+				}
 			}
 		}
+
 		return action, event // Default passthrough, customize as needed
 	})
 
@@ -571,6 +593,28 @@ func (b *TBrowse) Show(L *lua.State) int {
 		AddWidget(b.TableView, b.Title, b)
 	}
 	return 1 // Return the number of results
+}
+
+func (b *TBrowse) setTableViewHeader(doCreate bool) {
+	b.TableView.SetTitle(b.Title) // Set the title for the TableView
+	if len(b.Fields) > 0 {
+		for i := range b.Fields {
+			if doCreate {
+				b.TableView.SetCell(0, i, tview.NewTableCell(b.Fields[i].Caption).SetSelectable(false))
+			} else {
+				b.TableView.GetCell(0, i).SetText(b.Fields[i].Caption)
+			}
+		}
+	} else {
+		for i, col := range b.Table.Columns {
+			if doCreate {
+				b.TableView.SetCell(0, i, tview.NewTableCell(col).SetSelectable(false)) // Set column headers
+			} else {
+				b.TableView.GetCell(0, i).SetText(col)
+			}
+		}
+	}
+
 }
 
 func (b *TBrowse) deleteRow() {
@@ -593,6 +637,61 @@ func (b *TBrowse) deleteRow() {
 
 	}
 
+}
+
+func (b *TBrowse) sortByColumn(c int, doSort bool) bool {
+	if !b.isLookup && b.TableView.HasFocus() {
+		if c < 0 || c >= b.TableView.GetColumnCount() {
+			return false // Invalid column index
+		}
+		if b.Fields[c].Function != "" {
+			return false // Column is a function, cannot sort
+		}
+		if doSort {
+			if b.sortField.name == b.Fields[c].Name {
+				b.sortField.sortOrder = -b.sortField.sortOrder // Toggle sort order
+			} else {
+				b.sortField.name = b.Fields[c].Name // Set the new sort field
+				b.sortField.sortOrder = 1           // Default to ascending order
+			}
+			b.markColumnAsSorted() // Mark the column as sorted
+			b.Table.OrderBy(b.sortField.name, b.sortField.sortOrder < 0)
+			b.refreshBrowse(false, 0, -1)
+		} else {
+			b.Table.OrderBy("", false) // Clear sorting
+			b.sortField.name = ""
+			b.sortField.sortOrder = 0
+			b.markColumnAsSorted() // Mark the column as sorted
+			//b.refreshBrowse(false)
+			go func() {
+				statefunc.App.QueueUpdateDraw(func() {
+					b.refreshBrowse(false, 0, -1)
+				})
+			}()
+		}
+		return true
+	}
+	return false
+}
+
+func (b *TBrowse) markColumnAsSorted() {
+	b.setTableViewHeader(false) // Reset the header styles
+	if b.sortField.name == "" {
+		return // No sorting applied
+	}
+	colCount := b.TableView.GetColumnCount()
+	for col := 0; col < colCount; col++ {
+		hCell := b.TableView.GetCell(0, col)
+		if hCell != nil {
+			if b.Fields[col].Name == b.sortField.name {
+				if b.sortField.sortOrder > 0 {
+					hCell.SetText(fmt.Sprintf("%s ↑", b.Fields[col].Caption)) // Indicate ascending order
+				} else {
+					hCell.SetText(fmt.Sprintf("%s ↓", b.Fields[col].Caption)) // Indicate descending order
+				}
+			}
+		}
+	}
 }
 
 func (b *TBrowse) checkInsertedLineToShow(L *lua.State) {
@@ -620,7 +719,7 @@ func (b *TBrowse) refreshFuncCells(L *lua.State) {
 		if ref != nil {
 			field := ref.(TBrowseField)
 			if field.Function != "" { // If the field has a function, call it
-				v := b.runFieldFunction(L, field.Function)
+				v := b.runFieldFunction(field.Function)
 				cell := b.TableView.GetCell(row, col)
 				cell.SetText(fmt.Sprintf("%v", v))
 			}
@@ -628,7 +727,7 @@ func (b *TBrowse) refreshFuncCells(L *lua.State) {
 	}
 }
 
-func (b *TBrowse) refreshBrowse(goTop bool) {
+func (b *TBrowse) refreshBrowse(goTop bool, selectId int64, selectCol int) {
 	colCount := b.TableView.GetColumnCount()
 	rc := b.TableView.GetRowCount()
 	if rc > 1 {
@@ -656,7 +755,7 @@ func (b *TBrowse) refreshBrowse(goTop bool) {
 	}
 	if b.Table.Find() {
 		for {
-			b.initRow(statefunc.L)
+			b.initRow()
 			if !b.Table.Next() { // Move to the next row
 				if goTop {
 					b.Table.ScrollToBeginning()     // Stand to the first row
@@ -667,7 +766,7 @@ func (b *TBrowse) refreshBrowse(goTop bool) {
 		}
 	} else {
 		b.Table.Init()
-		b.initRow(statefunc.L)
+		b.initRow()
 		b.setNewRowMode(1) // Set NewRowNum to the next row index
 		b.TableView.ScrollToBeginning()
 		return
@@ -682,7 +781,7 @@ func (b *TBrowse) refreshBrowseLine() {
 	}
 	if b.Table.FindByID(id) {
 		b.clearNewRowMode()
-		b.initRow(statefunc.L)
+		b.initRow()
 	}
 }
 
@@ -716,7 +815,7 @@ func (b *TBrowse) runCellFuncIfExists(L *lua.State, cell *tview.TableCell) {
 	if field.Function == "" {
 		return
 	}
-	result := b.runFieldFunction(L, field.Function)
+	result := b.runFieldFunction(field.Function)
 	cell.SetText(fmt.Sprintf("%v", result))
 }
 
@@ -837,7 +936,7 @@ func (b *TBrowse) convertFldFormatIntToUser(field *TBrowseField) (interface{}, e
 	return v, nil
 }
 
-func (b *TBrowse) initRow(L *lua.State) {
+func (b *TBrowse) initRow() {
 	if len(b.Fields) > 0 {
 		// If fields are defined, use them to populate the table
 		for j, field := range b.Fields {
@@ -870,18 +969,14 @@ func (b *TBrowse) initRow(L *lua.State) {
 				i := b.Table.Rows.Pos                                                                      // Get the current row index
 				b.TableView.SetCell(i+1, j, tview.NewTableCell(s).SetSelectable(true).SetReference(field)) // Set cell values
 			} else {
-				result := b.runFieldFunction(L, field.Function)
+				result := b.runFieldFunction(field.Function)
 				i := b.Table.Rows.Pos                                                                                              // Get the current row index
 				b.TableView.SetCell(i+1, j, tview.NewTableCell(fmt.Sprintf("%v", result)).SetSelectable(true).SetReference(field)) // Set cell values
 			}
 		}
 	} else {
 		for j, col := range b.Table.Columns {
-			dtType := b.Table.GetFieldType(col) // Get the field type for the column
-			// if j < len(b.Fields) {
-			// 	dtType = b.Fields[j].ExtraType
-			// }
-			b.Table.GetField(col, dtType)
+			b.Table.GetField(col)
 			i := b.Table.Rows.Pos                                                                     // Get the current row index
 			v := b.Table.Rows.Rows[i][col]                                                            // Get the field value for the column
 			b.TableView.SetCell(i+1, j, tview.NewTableCell(fmt.Sprintf("%v", v)).SetSelectable(true)) // Set cell values
@@ -889,38 +984,38 @@ func (b *TBrowse) initRow(L *lua.State) {
 	}
 }
 
-func (b *TBrowse) runFieldFunction(L *lua.State, function string) interface{} {
+func (b *TBrowse) runFieldFunction(function string) interface{} {
 	defer func() {
 		if r := recover(); r != nil {
 			errorhandlefunc.ThrowError(r.(string), errorhandlefunc.ErrorTypeScript, true)
 		}
 	}()
-	L.Global(function) // Get the function from the Lua global environment
-	if !L.IsFunction(-1) {
+	statefunc.L.Global(function) // Get the function from the Lua global environment
+	if !statefunc.L.IsFunction(-1) {
 		errorhandlefunc.ThrowError(i18nfunc.T("error.not_a_function", map[string]interface{}{
 			"Name": function,
 		}), errorhandlefunc.ErrorTypeScript, true)
 		return nil
 	}
 	wrapper := &gormfunc.TableWrapper{Table: b.Table} // Create a wrapper for the Table
-	L.PushUserData(wrapper)                           // Push the wrapper as userdata
-	L.PushString("TableMT")
-	L.RawGet(lua.RegistryIndex)
-	if L.IsNil(-1) {
-		L.Pop(1)
-		L.PushString("TableMT metatable not found")
-		L.Error()
+	statefunc.L.PushUserData(wrapper)                 // Push the wrapper as userdata
+	statefunc.L.PushString("TableMT")
+	statefunc.L.RawGet(lua.RegistryIndex)
+	if statefunc.L.IsNil(-1) {
+		statefunc.L.Pop(1)
+		statefunc.L.PushString("TableMT metatable not found")
+		statefunc.L.Error()
 		return 0
 	}
-	L.SetMetaTable(-2)
+	statefunc.L.SetMetaTable(-2)
 
-	err := L.ProtectedCall(1, 1, 0) // Call the Lua function with the Table as an argument
+	err := statefunc.L.ProtectedCall(1, 1, 0) // Call the Lua function with the Table as an argument
 	if err != nil {
 		errorhandlefunc.ThrowError(err.Error(), errorhandlefunc.ErrorTypeScript, false)
 		return nil
 	}
-	result := L.ToValue(-1) // Get the result of the function call
-	L.Pop(1)                // Pop the result from the stack
+	result := statefunc.L.ToValue(-1) // Get the result of the function call
+	statefunc.L.Pop(1)                // Pop the result from the stack
 	return result
 }
 
@@ -1030,8 +1125,8 @@ func AddTableField(L *lua.State) int {
 			}
 		}
 	}
-	browse.addTableField(L, fieldName, caption, isEditable, addType) // Call the AddField method on the browse
-	return 1                                                         // Return the number of results
+	browse.addTableField(fieldName, caption, isEditable, addType) // Call the AddField method on the browse
+	return 1                                                      // Return the number of results
 }
 
 func AddFuncField(L *lua.State) int {
@@ -1061,8 +1156,8 @@ func AddFuncField(L *lua.State) int {
 		errorhandlefunc.ThrowError(i18nfunc.T("error.fifth_argument_not_string", nil), errorhandlefunc.ErrorTypeScript, true)
 		return 0
 	}
-	browse.addFuncField(L, fieldName, caption, functionValue) // Call the AddField method on the browse
-	return 1                                                  // Return the number of results
+	browse.addFuncField(fieldName, caption, functionValue) // Call the AddField method on the browse
+	return 1                                               // Return the number of results
 }
 
 func SetFieldLookup(L *lua.State) int {
@@ -1152,7 +1247,7 @@ func (b *TBrowse) setBrowseFilter(s string, key tcell.Key) {
 	b.Filters[field.Name] = s
 	b.Table.SetFilter(field.Name, s)
 	//b.Table.Find()
-	b.refreshBrowse(true)
+	b.refreshBrowse(true, 0, -1)
 }
 
 func (b *TBrowse) checkBrowseFiltered() bool {

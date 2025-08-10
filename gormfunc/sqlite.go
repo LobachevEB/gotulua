@@ -1175,7 +1175,7 @@ func (t *Table) GetCurrentRecord() Record {
 }
 
 // GetField gets a field value with type conversion based on metadata
-func (t *Table) GetField(field, dtType string) interface{} {
+func (t *Table) GetField(field string) interface{} {
 	if t.Rows == nil {
 		return nil
 	}
@@ -1454,8 +1454,7 @@ func (t *Table) Prev() bool {
 //	}
 //
 // AddRow inserts a new row into the table and refreshes the rowset
-func (t *Table) AddRow(field string, value interface{}) bool {
-	var id int64
+func (t *Table) AddRow(field string, value interface{}, id *int64) bool {
 	fields := make(map[string]interface{})
 	// Set all fields to their default values
 	for _, col := range t.Columns {
@@ -1465,7 +1464,7 @@ func (t *Table) AddRow(field string, value interface{}) bool {
 	if value != nil {
 		fields[field] = value
 	}
-	success := t.Insert(fields, &id)
+	success := t.Insert(fields, id)
 	if !success {
 		return false
 	}
